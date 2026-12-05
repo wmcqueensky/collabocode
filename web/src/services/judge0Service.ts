@@ -46,7 +46,7 @@ function extractFunctionName(code: string, language: string): string {
 function wrapCodeForExecution(
 	code: string,
 	language: string,
-	input: string
+	input: string,
 ): string {
 	const functionName = extractFunctionName(code, language);
 
@@ -93,7 +93,7 @@ print(json.dumps(result))
 export async function executeCode(
 	code: string,
 	language: string,
-	input?: string
+	input?: string,
 ): Promise<CodeExecutionResult> {
 	try {
 		const languageId = LANGUAGE_IDS[language.toLowerCase()];
@@ -127,10 +127,14 @@ export async function executeCode(
 					cpu_time_limit: 2,
 					memory_limit: 128000,
 				}),
-			}
+			},
 		);
 
 		if (!submitResponse.ok) {
+			if (submitResponse.status === 429) {
+				console.warn("Judge0 rate limited (429), using mock execution");
+				return mockExecuteCode(code, language, input);
+			}
 			throw new Error(`Judge0 API error: ${submitResponse.status}`);
 		}
 
@@ -183,7 +187,7 @@ export async function executeCode(
 function mockExecuteCode(
 	code: string,
 	language: string,
-	input?: string
+	input?: string,
 ): CodeExecutionResult {
 	console.log("Mock executing code:", { language, input });
 
@@ -209,7 +213,7 @@ function mockExecuteCode(
 				`
 ${code}
 return twoSum(nums, target);
-			`
+			`,
 			);
 
 			const result = twoSum(testInput.nums, testInput.target);

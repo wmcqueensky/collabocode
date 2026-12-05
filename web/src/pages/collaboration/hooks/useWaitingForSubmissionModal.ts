@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { SessionParticipant } from "../../../types/database";
 import { SUBMISSION_REDIRECT_COUNTDOWN } from "../constants";
@@ -19,6 +19,12 @@ export function useWaitingForSubmissionModal({
 	const [redirectCountdown, setRedirectCountdown] = useState<number | null>(
 		null,
 	);
+
+	// Use a ref so the countdown effect doesn't re-run when the callback changes
+	const onAllSubmittedRef = useRef(onAllSubmitted);
+	useEffect(() => {
+		onAllSubmittedRef.current = onAllSubmitted;
+	}, [onAllSubmitted]);
 
 	// Timer for elapsed time
 	useEffect(() => {
@@ -64,13 +70,13 @@ export function useWaitingForSubmissionModal({
 		}
 	}, [allSubmitted, redirectCountdown]);
 
-	// Countdown effect
+	// Countdown effect — onAllSubmitted intentionally omitted from deps (via ref)
 	useEffect(() => {
 		if (redirectCountdown === null) return;
 
 		if (redirectCountdown === 0) {
-			if (onAllSubmitted) {
-				onAllSubmitted();
+			if (onAllSubmittedRef.current) {
+				onAllSubmittedRef.current();
 			} else {
 				navigate("/explore");
 			}
@@ -82,7 +88,8 @@ export function useWaitingForSubmissionModal({
 		}, 1000);
 
 		return () => clearTimeout(timer);
-	}, [redirectCountdown, onAllSubmitted, navigate]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [redirectCountdown, navigate]);
 
 	// Handle leave action
 	const handleLeave = () => {

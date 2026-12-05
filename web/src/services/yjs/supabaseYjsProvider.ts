@@ -32,7 +32,7 @@ export class SupabaseYjsProvider {
 	private onSyncCallbacks: (() => void)[] = [];
 	private onAwarenessCallbacks: ((states: Map<number, any>) => void)[] = [];
 	private isDestroyed: boolean = false;
-	private syncTimeout: NodeJS.Timeout | null = null;
+	private syncTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(roomName: string, doc: Y.Doc, userId: string) {
 		this.roomName = roomName;
@@ -167,12 +167,7 @@ export class SupabaseYjsProvider {
 		// Also send sync step 1
 		const syncEncoder = encoding.createEncoder();
 		encoding.writeVarUint(syncEncoder, MESSAGE_SYNC);
-		const syncMessage = encoding.createEncoder();
-		syncProtocol.writeSyncStep1(syncMessage, this.doc);
-		encoding.writeVarUint8Array(
-			syncEncoder,
-			encoding.toUint8Array(syncMessage),
-		);
+		syncProtocol.writeSyncStep1(syncEncoder, this.doc);
 		this.broadcast(encoding.toUint8Array(syncEncoder));
 	}
 
@@ -193,23 +188,43 @@ export class SupabaseYjsProvider {
 
 	private handleSyncMessage(decoder: decoding.Decoder, _senderId: string) {
 		const encoder = encoding.createEncoder();
+		let syncMessageType: number;
 
-		// Apply the sync message - mark origin as 'remote' so we don't re-broadcast
-		const syncMessageType = syncProtocol.readSyncMessage(
-			decoder,
-			encoder,
-			this.doc,
-			"remote", // Use 'remote' as origin to prevent re-broadcasting
-		);
+		try {
+			// Current protocol: raw sync payload follows MESSAGE_SYNC.
+			const primaryDecoder = decoding.clone(decoder);
+			syncMessageType = syncProtocol.readSyncMessage(
+				primaryDecoder,
+				encoder,
+				this.doc,
+				"remote", // Use 'remote' as origin to prevent re-broadcasting
+			);
+		} catch (primaryError) {
+			try {
+				// Backward compatibility: older clients wrapped sync payload in varUint8Array.
+				const legacyDecoder = decoding.clone(decoder);
+				const wrappedPayload = decoding.readVarUint8Array(legacyDecoder);
+				const innerDecoder = decoding.createDecoder(wrappedPayload);
+				syncMessageType = syncProtocol.readSyncMessage(
+					innerDecoder,
+					encoder,
+					this.doc,
+					"remote",
+				);
+			} catch (legacyError) {
+				console.error("[SupabaseYjs] Error applying sync message:", {
+					primaryError,
+					legacyError,
+				});
+				return;
+			}
+		}
 
 		// If we need to respond (sync step 2), send it back
 		if (encoding.length(encoder) > 0) {
 			const responseEncoder = encoding.createEncoder();
 			encoding.writeVarUint(responseEncoder, MESSAGE_SYNC);
-			encoding.writeVarUint8Array(
-				responseEncoder,
-				encoding.toUint8Array(encoder),
-			);
+			encoding.writeUint8Array(responseEncoder, encoding.toUint8Array(encoder));
 			this.broadcast(encoding.toUint8Array(responseEncoder));
 		}
 

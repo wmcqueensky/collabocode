@@ -65,7 +65,7 @@ export const WaitingForSubmissionModal: React.FC<
 								All Team Members Submitted!
 							</h2>
 							<p className="text-gray-600 text-sm">
-								Redirecting to explore in {redirectCountdown}...
+								Redirecting to collaboration summary in {redirectCountdown}...
 							</p>
 							<p className="text-gray-500 text-xs mt-2">
 								You'll receive a notification when team results are ready

@@ -31,7 +31,7 @@ export const matchCompletionService = {
 			console.log(
 				`🔒 Session ${sessionId} is already being processed (lock age: ${
 					now - existingLock
-				}ms)`
+				}ms)`,
 			);
 			return false;
 		}
@@ -54,7 +54,7 @@ export const matchCompletionService = {
 	 */
 	async checkAllSubmittedForSession(
 		sessionId: string,
-		sessionType: SessionType
+		sessionType: SessionType,
 	): Promise<boolean> {
 		const { data: participants, error } = await supabase
 			.from("session_participants")
@@ -71,18 +71,35 @@ export const matchCompletionService = {
 			return false;
 		}
 
+		// Defensive dedupe by user_id in case stale duplicate rows exist.
+		const uniqueParticipantsMap = new Map<string, any>();
+		for (const participant of participants) {
+			const existing = uniqueParticipantsMap.get(participant.user_id);
+			const currentFinal =
+				(participant.test_results as any)?.final_submission === true;
+			const existingFinal =
+				(existing?.test_results as any)?.final_submission === true;
+
+			if (!existing || currentFinal || !existingFinal) {
+				uniqueParticipantsMap.set(participant.user_id, participant);
+			}
+		}
+
+		const uniqueParticipants = Array.from(uniqueParticipantsMap.values());
+
 		// For collaboration sessions, check for final_submission flag
 		if (sessionType === "collaboration") {
-			const allFinalSubmitted = participants.every((p) => {
+			const allFinalSubmitted = uniqueParticipants.every((p) => {
 				const testResults = p.test_results as any;
 				return testResults?.final_submission === true;
 			});
 
 			console.log(
 				`📊 Collaboration submission check: ${
-					participants.filter((p) => (p.test_results as any)?.final_submission)
-						.length
-				}/${participants.length} final submissions`
+					uniqueParticipants.filter(
+						(p) => (p.test_results as any)?.final_submission,
+					).length
+				}/${uniqueParticipants.length} final submissions`,
 			);
 			return allFinalSubmitted;
 		}
@@ -92,7 +109,7 @@ export const matchCompletionService = {
 		console.log(
 			`📊 Match submission check: ${
 				participants.filter((p) => p.submission_time).length
-			}/${participants.length} submissions`
+			}/${participants.length} submissions`,
 		);
 		return allSubmitted;
 	},
@@ -138,7 +155,7 @@ export const matchCompletionService = {
 			// Use session-type-aware check
 			const allSubmitted = await this.checkAllSubmittedForSession(
 				sessionId,
-				sessionType
+				sessionType,
 			);
 
 			if (!allSubmitted) {
@@ -158,7 +175,7 @@ export const matchCompletionService = {
 
 			if (lockError || !lockData || lockData.length === 0) {
 				console.log(
-					"⚠️ Could not acquire database lock - session may be processed elsewhere"
+					"⚠️ Could not acquire database lock - session may be processed elsewhere",
 				);
 				return false;
 			}
@@ -170,7 +187,7 @@ export const matchCompletionService = {
 					// Handle collaboration-specific finalization
 					await this.finalizeCollaborationSession(
 						sessionId,
-						session.problem_id
+						session.problem_id,
 					);
 				} else {
 					// Handle match finalization (existing logic)
@@ -190,7 +207,7 @@ export const matchCompletionService = {
 
 					const unrankedCount =
 						rankedParticipants?.filter(
-							(p) => p.ranking === null || p.ranking === undefined
+							(p) => p.ranking === null || p.ranking === undefined,
 						).length || 0;
 
 					if (unrankedCount > 0) {
@@ -216,7 +233,7 @@ export const matchCompletionService = {
 				if (completeError) {
 					console.error(
 						"❌ Error setting session to completed:",
-						completeError
+						completeError,
 					);
 					throw completeError;
 				}
@@ -230,14 +247,14 @@ export const matchCompletionService = {
 
 				console.log(
 					`🎉 ${sessionType} session finalized successfully:`,
-					sessionId
+					sessionId,
 				);
 				return true;
 			} catch (innerError) {
 				// Reset status on error
 				console.error(
 					"❌ Error during finalization, resetting status:",
-					innerError
+					innerError,
 				);
 				await supabase
 					.from("sessions")
@@ -259,7 +276,7 @@ export const matchCompletionService = {
 	 */
 	async finalizeCollaborationSession(
 		sessionId: string,
-		problemId: string
+		problemId: string,
 	): Promise<void> {
 		console.log("🤝 Finalizing collaboration session...");
 
@@ -275,7 +292,7 @@ export const matchCompletionService = {
 				test_results,
 				code_snapshot,
 				user:profiles(collaboration_rating, collaboration_solved)
-			`
+			`,
 			)
 			.eq("session_id", sessionId)
 			.eq("status", "joined");
@@ -284,30 +301,34 @@ export const matchCompletionService = {
 			throw new Error("Failed to get participants for collaboration");
 		}
 
+		const uniqueParticipants = Array.from(
+			new Map(participants.map((p) => [p.user_id, p])).values(),
+		);
+
 		// Log the state for debugging
 		console.log(
 			"📊 Participants data:",
-			participants.map((p) => ({
+			uniqueParticipants.map((p) => ({
 				user_id: p.user_id,
 				is_correct: p.is_correct,
 				has_code: !!p.code_snapshot,
 				test_results: p.test_results,
-			}))
+			})),
 		);
 
 		// Determine if the team succeeded (any participant got it correct - they share code)
-		const teamSuccess = participants.some((p) => p.is_correct);
+		const teamSuccess = uniqueParticipants.some((p) => p.is_correct);
 		console.log(`📊 Team success: ${teamSuccess}`);
 
 		// Calculate ELO changes for all team members
 		const ratingChanges = await this.calculateCollaborationRatingChanges(
-			participants,
+			uniqueParticipants,
 			teamSuccess,
-			problemId
+			problemId,
 		);
 
 		// Update each participant's rating and create history records
-		for (const participant of participants) {
+		for (const participant of uniqueParticipants) {
 			const ratingChange = ratingChanges.get(participant.user_id) || 0;
 			const userProfile = participant.user as any;
 			const currentRating = userProfile?.collaboration_rating || 1000;
@@ -331,7 +352,7 @@ export const matchCompletionService = {
 			if (updateError) {
 				console.error(
 					`❌ Error updating rating for ${participant.user_id}:`,
-					updateError
+					updateError,
 				);
 			}
 
@@ -352,14 +373,14 @@ export const matchCompletionService = {
 			if (historyError) {
 				console.error(
 					`❌ Error creating history for ${participant.user_id}:`,
-					historyError
+					historyError,
 				);
 			}
 
 			console.log(
 				`✅ Updated ${participant.user_id}: ${currentRating} → ${newRating} (${
 					ratingChange > 0 ? "+" : ""
-				}${ratingChange})`
+				}${ratingChange})`,
 			);
 		}
 
@@ -372,7 +393,7 @@ export const matchCompletionService = {
 	async calculateCollaborationRatingChanges(
 		participants: any[],
 		teamSuccess: boolean,
-		problemId: string
+		problemId: string,
 	): Promise<Map<string, number>> {
 		const ratingChanges = new Map<string, number>();
 
@@ -401,7 +422,7 @@ export const matchCompletionService = {
 				`
 				id,
 				session_participants!inner(is_correct)
-			`
+			`,
 			)
 			.eq("problem_id", problemId)
 			.eq("type", "collaboration")
@@ -412,7 +433,7 @@ export const matchCompletionService = {
 
 		if (historicalSessions && historicalSessions.length > 0) {
 			const successfulSessions = historicalSessions.filter((s) =>
-				(s.session_participants as any[]).some((p) => p.is_correct)
+				(s.session_participants as any[]).some((p) => p.is_correct),
 			).length;
 			expectedWinRate = successfulSessions / historicalSessions.length;
 			// Clamp to reasonable range
@@ -422,7 +443,7 @@ export const matchCompletionService = {
 		console.log(
 			`📊 Problem difficulty: ${difficulty}, Expected win rate: ${(
 				expectedWinRate * 100
-			).toFixed(1)}%`
+			).toFixed(1)}%`,
 		);
 
 		// Calculate rating change for each participant
@@ -441,7 +462,7 @@ export const matchCompletionService = {
 			if (currentRating < 800) kFactor = 40; // Higher volatility for new players
 
 			const ratingChange = Math.round(
-				kFactor * multiplier * (actual - expected)
+				kFactor * multiplier * (actual - expected),
 			);
 
 			// Cap the maximum loss to prevent huge drops
@@ -463,12 +484,12 @@ export const matchCompletionService = {
 	 */
 	async createSummaryNotifications(
 		sessionId: string,
-		sessionType: SessionType = "match"
+		sessionType: SessionType = "match",
 	): Promise<void> {
 		try {
 			console.log(
 				`📧 Creating ${sessionType} notifications for session:`,
-				sessionId
+				sessionId,
 			);
 
 			// Get participants directly
@@ -481,13 +502,22 @@ export const matchCompletionService = {
 			if (error) {
 				console.error(
 					"❌ Error fetching participants for notifications:",
-					error
+					error,
 				);
 				return;
 			}
 
 			if (!participants || participants.length === 0) {
 				console.log("⚠️ No participants to notify");
+				return;
+			}
+
+			const uniqueUserIds = Array.from(
+				new Set(participants.map((p) => p.user_id)),
+			);
+
+			if (uniqueUserIds.length === 0) {
+				console.log("⚠️ No unique participants to notify");
 				return;
 			}
 
@@ -498,7 +528,7 @@ export const matchCompletionService = {
 				.eq("session_id", sessionId);
 
 			const existingUserIds = new Set(
-				existingNotifs?.map((n) => n.user_id) || []
+				existingNotifs?.map((n) => n.user_id) || [],
 			);
 
 			// Create notifications for users who don't have one
@@ -507,10 +537,10 @@ export const matchCompletionService = {
 					? "collaboration_completed"
 					: "match_completed";
 
-			const newNotifications = participants
-				.filter((p) => !existingUserIds.has(p.user_id))
-				.map((p) => ({
-					user_id: p.user_id,
+			const newNotifications = uniqueUserIds
+				.filter((userId) => !existingUserIds.has(userId))
+				.map((userId) => ({
+					user_id: userId,
 					session_id: sessionId,
 					type: notificationType,
 					session_type: sessionType,
@@ -531,7 +561,7 @@ export const matchCompletionService = {
 				console.error("❌ Error creating notifications:", insertError);
 			} else {
 				console.log(
-					`✅ Created ${newNotifications.length} ${sessionType} notifications`
+					`✅ Created ${newNotifications.length} ${sessionType} notifications`,
 				);
 			}
 		} catch (error) {
@@ -577,7 +607,7 @@ export const matchCompletionService = {
 						console.log(
 							"📊 Detected submission for session:",
 							participant.session_id,
-							isFinalSubmission ? "(final)" : "(new)"
+							isFinalSubmission ? "(final)" : "(new)",
 						);
 
 						// Add delay to let other updates settle
@@ -585,7 +615,7 @@ export const matchCompletionService = {
 
 						await this.checkAndFinalizeSession(participant.session_id);
 					}
-				}
+				},
 			)
 			.subscribe((status) => {
 				console.log("📡 Global completion listener status:", status);
@@ -635,19 +665,19 @@ export const matchCompletionService = {
 
 					if (isFinalSubmission || isNewSubmission) {
 						console.log(
-							"📊 Participant submitted, checking if session complete"
+							"📊 Participant submitted, checking if session complete",
 						);
 
 						await new Promise((resolve) => setTimeout(resolve, 300));
 
 						await this.checkAndFinalizeSession(sessionId);
 					}
-				}
+				},
 			)
 			.subscribe((status) => {
 				console.log(
 					`📡 Session completion subscription (${sessionId}):`,
-					status
+					status,
 				);
 			});
 

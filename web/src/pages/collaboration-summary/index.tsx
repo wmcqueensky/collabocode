@@ -38,7 +38,16 @@ export default function CollaborationSummaryPage() {
 	} = useCollaborationSummary({ sessionId });
 
 	if (loading) {
-		return <LoadingState />;
+		const isProcessing = session && (session as any).status !== "completed";
+		return (
+			<LoadingState
+				message={
+					isProcessing
+						? "Processing collaboration results..."
+						: "Loading collaboration summary..."
+				}
+			/>
+		);
 	}
 
 	if (error) {

@@ -1,7 +1,8 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { supabase } from "../../../lib/supabase";
 import { sessionService } from "../../../services/sessionService";
 import { executeCode } from "../../../services/judge0Service";
+import { matchCompletionService } from "../../../services/matchCompletionService";
 import type { Session } from "../../../types/database";
 import type { OutputMessage, TestCase } from "../types";
 
@@ -39,6 +40,7 @@ export function useCollaborationSubmission({
 	const [showWaitingModal, setShowWaitingModal] = useState(false);
 	const [isProcessingFinalSubmission, setIsProcessingFinalSubmission] =
 		useState(false);
+	const isProcessingRef = useRef(false);
 	const [localTestCases, setTestCases] = useState<TestCase[]>(testCases);
 
 	// Sync localTestCases when testCases prop changes
@@ -194,8 +196,9 @@ export function useCollaborationSubmission({
 
 	// Process final submission when all players are ready
 	const processFinalSubmission = useCallback(async () => {
-		if (!sessionId || !session || isProcessingFinalSubmission) return;
+		if (!sessionId || !session || isProcessingRef.current) return;
 
+		isProcessingRef.current = true;
 		setIsProcessingFinalSubmission(true);
 		console.log("Processing final submission for all players...");
 
@@ -225,28 +228,31 @@ export function useCollaborationSubmission({
 			const allPassed = results.every((r) => r);
 			const passedCount = results.filter((r) => r).length;
 
-			// Update current user's record with final submission
-			const {
-				data: { user },
-			} = await supabase.auth.getUser();
+			// Finalize for the whole team in one shot so completion doesn't depend
+			// on every client staying connected after clicking submit.
+			const { error: updateError } = await supabase
+				.from("session_participants")
+				.update({
+					code_snapshot: finalCode,
+					is_correct: allPassed,
+					test_results: {
+						passedCount,
+						totalCount: results.length,
+						results,
+						ready_to_submit: true,
+						final_submission: true,
+					},
+				})
+				.eq("session_id", sessionId)
+				.eq("status", "joined");
 
-			if (user) {
-				await supabase
-					.from("session_participants")
-					.update({
-						code_snapshot: finalCode,
-						is_correct: allPassed,
-						test_results: {
-							passedCount,
-							totalCount: results.length,
-							results,
-							ready_to_submit: true,
-							final_submission: true,
-						},
-					})
-					.eq("session_id", sessionId)
-					.eq("user_id", user.id);
+			if (updateError) {
+				throw updateError;
 			}
+
+			// Trigger finalization directly as a reliability fallback in case
+			// realtime listeners miss an update.
+			await matchCompletionService.checkAndFinalizeSession(sessionId);
 
 			setOutput([
 				{ message: "✓ Team solution submitted successfully!", status: "pass" },
@@ -262,15 +268,10 @@ export function useCollaborationSubmission({
 				{ message: err.message || "Unknown error", status: "fail" },
 			]);
 		} finally {
+			isProcessingRef.current = false;
 			setIsProcessingFinalSubmission(false);
 		}
-	}, [
-		sessionId,
-		session,
-		localTestCases,
-		getCurrentCode,
-		isProcessingFinalSubmission,
-	]);
+	}, [sessionId, session, localTestCases, getCurrentCode]);
 
 	// Handle submit - marks user as ready, waits for all players
 	const handleSubmit = useCallback(async () => {

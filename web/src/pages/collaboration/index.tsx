@@ -134,6 +134,10 @@ export default function CollaborationPage() {
 	const file = getFileInfo();
 	if (!file) return null;
 
+	const visibleRemoteCursors = Array.from(remoteCursors.entries()).filter(
+		([, state]: any) => state.user?.id !== currentUserId,
+	);
+
 	return (
 		<div className="flex flex-col h-screen bg-gray-50 text-gray-700">
 			{/* Waiting for Submission Modal */}
@@ -186,12 +190,11 @@ export default function CollaborationPage() {
 					{/* Active Collaborators */}
 					<div className="hidden sm:flex items-center space-x-1">
 						<div className="flex -space-x-2">
-							{Array.from(remoteCursors.values())
-								.filter((state: any) => state.user?.id !== currentUserId)
+							{visibleRemoteCursors
 								.slice(0, 3)
-								.map((state: any, i) => (
+								.map(([clientId, state]: any, i) => (
 									<div
-										key={state.user?.id || i}
+										key={clientId ?? i}
 										className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium border-2 border-white"
 										style={{ backgroundColor: state.user?.color }}
 										title={state.user?.name}
@@ -200,9 +203,9 @@ export default function CollaborationPage() {
 									</div>
 								))}
 						</div>
-						{remoteCursors.size > 0 && (
+						{visibleRemoteCursors.length > 0 && (
 							<span className="text-xs text-gray-500 ml-1">
-								{remoteCursors.size} online
+								{visibleRemoteCursors.length} online
 							</span>
 						)}
 					</div>

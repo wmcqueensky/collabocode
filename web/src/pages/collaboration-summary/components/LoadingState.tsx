@@ -1,6 +1,10 @@
 import { Loader2 } from "lucide-react";
 
-export default function LoadingState() {
+interface LoadingStateProps {
+	message?: string;
+}
+
+export default function LoadingState({ message }: LoadingStateProps) {
 	return (
 		<div className="min-h-screen bg-gray-50 flex items-center justify-center">
 			<div className="text-center">
@@ -9,7 +13,7 @@ export default function LoadingState() {
 					size={48}
 				/>
 				<div className="text-gray-900 text-xl">
-					Loading collaboration summary...
+					{message ?? "Loading collaboration summary..."}
 				</div>
 			</div>
 		</div>

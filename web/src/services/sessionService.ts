@@ -322,6 +322,12 @@ export const sessionService = {
 			.eq("user_id", userId);
 
 		if (error) throw error;
+
+		supabase.channel(`session-hook:${sessionId}`).send({
+			type: "broadcast",
+			event: "progress-updated",
+			payload: {},
+		});
 	},
 
 	// Submit code for a participant (FINAL submission only)
@@ -344,6 +350,12 @@ export const sessionService = {
 			.eq("user_id", userId);
 
 		if (error) throw error;
+
+		supabase.channel(`session-hook:${sessionId}`).send({
+			type: "broadcast",
+			event: "progress-updated",
+			payload: {},
+		});
 	},
 
 	// Subscribe to session updates (real-time)

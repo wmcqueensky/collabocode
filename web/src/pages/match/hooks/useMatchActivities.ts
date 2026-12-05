@@ -49,6 +49,39 @@ export const useMatchActivities = ({
 		[currentUserId],
 	);
 
+	// Merge incoming DB activity into local feed (dedupe + temp replacement)
+	const mergeIncomingActivity = useCallback(
+		(prev: Activity[], dbActivity: SessionActivity): Activity[] => {
+			const formattedActivity = formatActivity(dbActivity);
+
+			const existingIndex = prev.findIndex(
+				(activity) => activity.id === formattedActivity.id,
+			);
+			if (existingIndex !== -1) {
+				const updated = [...prev];
+				updated[existingIndex] = formattedActivity;
+				return updated;
+			}
+
+			if (dbActivity.user_id === currentUserId) {
+				const tempIndex = prev.findIndex(
+					(activity) =>
+						activity.id.startsWith("temp-") &&
+						activity.userId === currentUserId,
+				);
+
+				if (tempIndex !== -1) {
+					const updated = [...prev];
+					updated[tempIndex] = formattedActivity;
+					return updated;
+				}
+			}
+
+			return [formattedActivity, ...prev.slice(0, 9)];
+		},
+		[formatActivity, currentUserId],
+	);
+
 	// Load and subscribe to activities
 	useEffect(() => {
 		if (!sessionId || !enabled || !currentUserId) return;
@@ -71,37 +104,14 @@ export const useMatchActivities = ({
 		const channel = sessionActivityService.subscribeToActivities(
 			sessionId,
 			(newActivity: SessionActivity) => {
-				if (newActivity.user_id === currentUserId) {
-					setActivities((prev) => {
-						const tempIndex = prev.findIndex(
-							(a) => a.id.startsWith("temp-") && a.userId === currentUserId,
-						);
-						if (tempIndex !== -1) {
-							const updated = [...prev];
-							updated[tempIndex] = formatActivity(newActivity);
-							return updated;
-						}
-						if (prev.some((a) => a.id === newActivity.id)) {
-							return prev;
-						}
-						return prev;
-					});
-					return;
-				}
-
-				setActivities((prev) => {
-					if (prev.some((a) => a.id === newActivity.id)) {
-						return prev;
-					}
-					return [formatActivity(newActivity), ...prev.slice(0, 9)];
-				});
+				setActivities((prev) => mergeIncomingActivity(prev, newActivity));
 			},
 		);
 
 		return () => {
 			supabase.removeChannel(channel);
 		};
-	}, [sessionId, enabled, currentUserId, formatActivity]);
+	}, [sessionId, enabled, currentUserId, mergeIncomingActivity]);
 
 	// Add activity helper
 	const addActivity = useCallback(

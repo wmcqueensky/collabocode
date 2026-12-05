@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { sessionService } from "../../../services/sessionService";
+import { supabase } from "../../../lib/supabase";
 import { getFileExtension } from "../constants";
 
 // Modular hooks
@@ -34,6 +35,7 @@ export function useCollaborationPage() {
 		hasClickedSubmit,
 		hasSubmitted,
 		setHasClickedSubmit,
+		setHasSubmitted,
 		handleStartSession,
 	} = useCollaborationSession({
 		sessionId,
@@ -96,33 +98,49 @@ export function useCollaborationPage() {
 		onTimeUp: handleTimeUp,
 	});
 
+	// Ref to prevent re-entry into processFinalSubmission across interval ticks
+	const submissionInProgressRef = useRef(false);
+
 	// Subscribe to check if all participants are ready for final submission
 	useEffect(() => {
-		if (
-			!sessionId ||
-			showWaitingLobby ||
-			!hasClickedSubmit ||
-			hasSubmitted ||
-			isProcessingFinalSubmission
-		)
+		if (!sessionId || showWaitingLobby || !hasClickedSubmit || hasSubmitted)
 			return;
 
 		const interval = setInterval(async () => {
+			if (submissionInProgressRef.current) return;
+
 			const participants =
 				await sessionService.getSessionParticipants(sessionId);
 			const joinedParticipants = participants.filter(
 				(p) => p.status === "joined",
 			);
+
+			// If current user already has final_submission set, stop the interval
+			const myParticipant = joinedParticipants.find(
+				(p) => p.user_id === currentUserId,
+			);
+			const myTestResults = myParticipant?.test_results as any;
+			if (myTestResults?.final_submission) {
+				setHasSubmitted(true);
+				return;
+			}
+
 			const allReadyToSubmit = joinedParticipants.every((p) => {
 				const testResults = p.test_results as any;
 				return testResults?.ready_to_submit || testResults?.final_submission;
 			});
 
 			if (allReadyToSubmit && joinedParticipants.length > 0) {
+				submissionInProgressRef.current = true;
 				console.log("All participants ready - processing final submission");
-				await processFinalSubmission();
+				try {
+					await processFinalSubmission();
+					setHasSubmitted(true); // Stop the interval after success
+				} finally {
+					submissionInProgressRef.current = false;
+				}
 			}
-		}, 1000);
+		}, 2000);
 
 		return () => clearInterval(interval);
 	}, [
@@ -130,14 +148,34 @@ export function useCollaborationPage() {
 		showWaitingLobby,
 		hasClickedSubmit,
 		hasSubmitted,
-		isProcessingFinalSubmission,
+		currentUserId,
 		processFinalSubmission,
+		setHasSubmitted,
 	]);
 
-	// Handle all submitted - navigate back to explore
-	const handleAllSubmitted = () => {
-		navigate("/explore");
-	};
+	// Handle all submitted - navigate to collaboration summary
+	const handleAllSubmitted = useCallback(() => {
+		navigate(sessionId ? `/collaboration-summary/${sessionId}` : "/explore");
+	}, [navigate, sessionId]);
+
+	// Fallback polling: if realtime misses the "completed" event, poll every 3s
+	useEffect(() => {
+		if (!sessionId || !hasClickedSubmit) return;
+
+		const interval = setInterval(async () => {
+			const { data } = await supabase
+				.from("sessions")
+				.select("status")
+				.eq("id", sessionId)
+				.single();
+
+			if (data?.status === "completed") {
+				navigate(`/collaboration-summary/${sessionId}`);
+			}
+		}, 3000);
+
+		return () => clearInterval(interval);
+	}, [sessionId, hasClickedSubmit, navigate]);
 
 	// Get file info for editor
 	const getFileInfo = () => {

@@ -90,6 +90,19 @@ export const useMatchPage = ({ sessionId }: UseMatchPageProps) => {
 			code,
 			language,
 			onActivityLog: handleActivityLog,
+			onTestComplete: async (passedCount, totalCount) => {
+				if (totalCount > 0) {
+					await updateTestProgress(code, {
+						passedCount,
+						totalCount,
+					});
+
+					updateParticipantProgress(
+						currentUserId,
+						(passedCount / totalCount) * 100,
+					);
+				}
+			},
 		});
 
 	// Participants
@@ -251,31 +264,7 @@ export const useMatchPage = ({ sessionId }: UseMatchPageProps) => {
 	// Handle run button
 	const handleRun = useCallback(async () => {
 		await runTest("all");
-
-		// Update progress after test run
-		const passedCount = testCases.filter((tc) => tc.status === "pass").length;
-		const totalCount = testCases.length;
-
-		if (totalCount > 0) {
-			await updateTestProgress(code, {
-				passedCount,
-				totalCount,
-				results: testCases.map((tc) => tc.status === "pass"),
-			});
-
-			updateParticipantProgress(
-				currentUserId,
-				(passedCount / totalCount) * 100,
-			);
-		}
-	}, [
-		runTest,
-		testCases,
-		code,
-		currentUserId,
-		updateTestProgress,
-		updateParticipantProgress,
-	]);
+	}, [runTest]);
 
 	// Handle modal close
 	const handleModalClose = useCallback(() => {

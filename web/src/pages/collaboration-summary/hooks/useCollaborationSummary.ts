@@ -56,6 +56,8 @@ export function useCollaborationSummary({
 			return;
 		}
 
+		let keepLoading = false;
+
 		try {
 			setLoading(true);
 			setError(null);
@@ -73,11 +75,20 @@ export function useCollaborationSummary({
 				return;
 			}
 
-			// Check if session is completed
+			// Check if session is completed - if not, poll for completion
 			if (sessionData.status !== "completed") {
-				setError(
-					"This collaboration is still in progress. You'll be notified when it's complete.",
-				);
+				if (sessionData.status === "cancelled") {
+					setError("This collaboration was cancelled.");
+					return;
+				}
+				// Session is still processing - poll every 2s until completed
+				keepLoading = true;
+				setLoading(true);
+				setError(null);
+				setSession(sessionData);
+				setTimeout(() => {
+					loadCollaborationSummary();
+				}, 2000);
 				return;
 			}
 
@@ -171,7 +182,9 @@ export function useCollaborationSummary({
 			console.error("Error loading collaboration summary:", err);
 			setError("Failed to load collaboration summary");
 		} finally {
-			setLoading(false);
+			if (!keepLoading) {
+				setLoading(false);
+			}
 		}
 	}, [sessionId, navigate]);
 

@@ -84,6 +84,11 @@ export function useSession(sessionId: string | null): UseSessionReturn {
 
 		const channel = supabase
 			.channel(`session-hook:${sessionId}`)
+			.on("broadcast", { event: "progress-updated" }, async () => {
+				const participantsData =
+					await sessionService.getSessionParticipants(sessionId);
+				setParticipants(participantsData);
+			})
 			.on(
 				"postgres_changes",
 				{
